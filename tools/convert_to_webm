@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+TARGET_DIR="$ROOT_DIR/public/videos"
+
+if ! command -v ffmpeg &> /dev/null; then
+  echo "Error: ffmpeg is not installed. Please install it (e.g., brew install ffmpeg)."
+  exit 1
+fi
+
+if [ ! -d "$TARGET_DIR" ]; then
+  echo "Directory not found, skipping: $TARGET_DIR"
+  exit 0
+fi
+
+shopt -s nullglob nocaseglob
+
+echo "Scanning $TARGET_DIR for videos to convert..."
+videos=("$TARGET_DIR"/*.mov "$TARGET_DIR"/*.mp4 "$TARGET_DIR"/*.m4v "$TARGET_DIR"/*.avi "$TARGET_DIR"/*.mkv)
+
+if [ ${#videos[@]} -eq 0 ]; then
+  echo "No videos to convert in $TARGET_DIR."
+  exit 0
+fi
+
+for vid in "${videos[@]}"; do
+  base="${vid%.*}"
+  target="${base}.webm"
+
+  echo "Converting $(basename "$vid") -> $(basename "$target")..."
+  ffmpeg -y -i "$vid" -c:v libvpx-vp9 -crf 30 -b:v 0 -row-mt 1 -c:a libopus -b:a 128k "$target"
+  rm -f "$vid"
+done
+
+echo "Done converting videos to WebM and removing original files!"

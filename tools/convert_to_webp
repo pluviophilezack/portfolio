@@ -34,7 +34,7 @@ for dir in "${TARGET_DIRS[@]}"; do
     target="${base}.webp"
 
     echo "Converting $(basename "$img") -> $(basename "$target")..."
-    cwebp -q 80 "$img" -o "$target"
+    cwebp -metadata exif,icc -q 80 "$img" -o "$target"
     rm -f "$img"
   done
 done

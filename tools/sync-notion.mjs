@@ -41,19 +41,22 @@ const TARGET_DIR = isProjectSync
   ? path.resolve("src/data/projects")
   : path.resolve("src/data/blogs");
 const IMAGES_DIR = path.resolve("public/images");
+const VIDEOS_DIR = path.resolve("public/videos");
 const CONVERT_SCRIPT = path.resolve("tools/convert_to_webp");
+const CONVERT_VIDEO_SCRIPT = path.resolve("tools/convert_to_webm");
 
 fs.mkdirSync(TARGET_DIR, { recursive: true });
 fs.mkdirSync(IMAGES_DIR, { recursive: true });
+fs.mkdirSync(VIDEOS_DIR, { recursive: true });
 
 // 下載檔案工具函式
-async function downloadFile(url, targetPath) {
+async function downloadFile(url, targetPath, timeout = 15000) {
   try {
     const response = await axios({
       url,
       method: "GET",
       responseType: "stream",
-      timeout: 15000,
+      timeout,
     });
     return new Promise((resolve, reject) => {
       const writer = fs.createWriteStream(targetPath);
@@ -67,27 +70,52 @@ async function downloadFile(url, targetPath) {
   }
 }
 
-// 下載文章/專案內嵌圖片
-async function downloadInlineImage(url, filename) {
-  const filePath = path.join(IMAGES_DIR, filename);
-  const success = await downloadFile(url, filePath);
-  return success;
+// 下載文章/專案內嵌媒體（圖片/影片）
+async function downloadInlineMedia(url, targetDir, filename, timeout = 15000) {
+  const filePath = path.join(targetDir, filename);
+  return downloadFile(url, filePath, timeout);
+}
+
+// 從 URL 解析副檔名
+function getUrlExtension(rawUrl, fallbackExt) {
+  try {
+    const parsedExt = path.extname(new URL(rawUrl).pathname).toLowerCase();
+    if (parsedExt && parsedExt.length <= 5) return parsedExt;
+  } catch {
+    // 忽略解析錯誤
+  }
+  return fallbackExt;
 }
 
 // 自訂 notion-to-md 處理內嵌圖片：下載至本地 public/images
 n2m.setCustomTransformer("image", async (block) => {
   const { image } = block;
   const rawUrl = image.type === "external" ? image.external.url : image.file.url;
-  let ext = ".png";
-  try {
-    const parsedExt = path.extname(new URL(rawUrl).pathname);
-    if (parsedExt && parsedExt.length <= 5) ext = parsedExt;
-  } catch {
-    // 忽略解析錯誤
-  }
+  const ext = getUrlExtension(rawUrl, ".png");
   const filename = `notion-${block.id}${ext}`;
-  await downloadInlineImage(rawUrl, filename);
+  await downloadInlineMedia(rawUrl, IMAGES_DIR, filename);
   return `![image](/images/notion-${block.id}.webp)`;
+});
+
+// 自訂 notion-to-md 處理內嵌影片：下載至本地 public/videos（轉檔為 .webm）並輸出 <video>
+const VIDEO_EXTS = new Set([".mov", ".mp4", ".m4v", ".avi", ".mkv", ".webm"]);
+n2m.setCustomTransformer("video", async (block) => {
+  const { video } = block;
+  const isExternal = video.type === "external";
+  const rawUrl = isExternal ? video.external?.url : video.file?.url;
+  if (!rawUrl) return "";
+
+  const ext = getUrlExtension(rawUrl, ".mp4");
+  if (isExternal && !VIDEO_EXTS.has(ext)) {
+    return `[${rawUrl}](${rawUrl})`;
+  }
+
+  const filename = `notion-${block.id}${ext}`;
+  const ok = await downloadInlineMedia(rawUrl, VIDEOS_DIR, filename, 120000);
+  if (!ok) {
+    return `[${rawUrl}](${rawUrl})`;
+  }
+  return `<video controls playsinline preload="metadata" src="/videos/notion-${block.id}.webm"></video>`;
 });
 // 修復 Notion 表格轉 Markdown 時因儲存格換行造成的斷行問題
 function fixMarkdownTables(content = "") {
@@ -228,15 +256,33 @@ function getTitleFromMd(content) {
   return match ? match[1].trim().replace(/^["']|["']$/g, "") : "未命名";
 }
 
-// 找出 markdown 內文引用到的 /images/ 檔案
-function getReferencedImages(content) {
-  const regex = /\/images\/(notion-[a-zA-Z0-9_.-]+)/g;
-  const images = [];
+// 找出 markdown 內文引用到的本地媒體檔案（/images/ 或 /videos/）
+function getReferencedMedia(content, folder) {
+  const regex = new RegExp(`/${folder}/(notion-[a-zA-Z0-9_.-]+)`, "g");
+  const files = [];
   let match;
   while ((match = regex.exec(content)) !== null) {
-    images.push(match[1]);
+    files.push(match[1]);
   }
-  return images;
+  return files;
+}
+
+// 刪除指定目錄中對應的內嵌媒體檔案
+function deleteReferencedMedia(dir, fileNames, label) {
+  if (!fs.existsSync(dir)) return;
+  for (const fileName of fileNames) {
+    const baseName = fileName.replace(/\.[^.]+$/, "");
+    const possibleFiles = fs
+      .readdirSync(dir)
+      .filter((f) => f.startsWith(baseName));
+    for (const f of possibleFiles) {
+      try {
+        fs.unlinkSync(path.join(dir, f));
+      } catch (err) {
+        console.warn(`   - 刪除${label}失敗：`, err.message);
+      }
+    }
+  }
 }
 
 // 刪除本地由 sync 建立的項目及其關聯圖片
@@ -263,22 +309,9 @@ function deleteSyncedItem(mdFilePath, slug, content) {
     }
   }
 
-  // 3. 刪除該項目中引用到的內嵌 notion 圖片
-  const inlineImages = getReferencedImages(content);
-  for (const imgName of inlineImages) {
-    const baseName = imgName.replace(/\.[^.]+$/, "");
-    const possibleFiles = fs
-      .readdirSync(IMAGES_DIR)
-      .filter((f) => f.startsWith(baseName));
-    for (const f of possibleFiles) {
-      const fullImgPath = path.join(IMAGES_DIR, f);
-      try {
-        fs.unlinkSync(fullImgPath);
-      } catch (err) {
-        console.warn(`   - 刪除內嵌圖失敗：`, err.message);
-      }
-    }
-  }
+  // 3. 刪除該項目中引用到的內嵌 notion 圖片與影片
+  deleteReferencedMedia(IMAGES_DIR, getReferencedMedia(content, "images"), "內嵌圖");
+  deleteReferencedMedia(VIDEOS_DIR, getReferencedMedia(content, "videos"), "內嵌影片");
 }
 
 async function sync() {
@@ -516,13 +549,23 @@ async function sync() {
     fs.writeFileSync(targetMdPath, fullContent, "utf-8");
   }
 
-  // 4. 執行 convert_to_webp 轉換圖片（若本次有新增或更新項目才執行）
-  if (fs.existsSync(CONVERT_SCRIPT) && (addedItems.length > 0 || updatedItems.length > 0)) {
-    console.log("\n🖼️  正在執行 convert_to_webp 轉檔封面與圖片...");
-    try {
-      execSync(`"${CONVERT_SCRIPT}"`, { stdio: "inherit" });
-    } catch (err) {
-      console.warn("⚠️ 執行 convert_to_webp 時發生警告或錯誤：", err.message);
+  // 4. 執行 convert_to_webp 與 convert_to_webm 轉換圖片與影片（若本次有新增或更新項目才執行）
+  if (addedItems.length > 0 || updatedItems.length > 0) {
+    if (fs.existsSync(CONVERT_SCRIPT)) {
+      console.log("\n🖼️  正在執行 convert_to_webp 轉檔封面與圖片...");
+      try {
+        execSync(`"${CONVERT_SCRIPT}"`, { stdio: "inherit" });
+      } catch (err) {
+        console.warn("⚠️ 執行 convert_to_webp 時發生警告或錯誤：", err.message);
+      }
+    }
+    if (fs.existsSync(CONVERT_VIDEO_SCRIPT)) {
+      console.log("\n🎬 正在執行 convert_to_webm 轉檔影片...");
+      try {
+        execSync(`"${CONVERT_VIDEO_SCRIPT}"`, { stdio: "inherit" });
+      } catch (err) {
+        console.warn("⚠️ 執行 convert_to_webm 時發生警告或錯誤：", err.message);
+      }
     }
   }
 
