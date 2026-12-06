@@ -2,14 +2,14 @@
 title: 《畔畔映相館》
 date: 2026-06-08
 category: 程式實作
-description: 成功大學心理系錯覺藝術展作品：《畔畔映相館》——體驗柴契爾效應（Thatcher Effect）的互動式拍貼機。
+description: 成功大學心理學系錯覺藝術展之作品，體驗柴契爾效應（Thatcher Effect）的互動式拍貼機。
 external_link: https://www.facebook.com/share/v/1JdAsiE5ag/
-link_describe: Check the post  •  
+link_describe: Checkout the post  •  
 notion_id: 405f2a3a34dd806a9f49ea3e1fa65b3c
-last_edited_time: "2026-12-01T16:53:00.000Z"
+last_edited_time: "2026-12-01T18:01:00.000Z"
 ---
 
-成功大學心理系錯覺藝術展作品：《畔畔映相館》——體驗柴契爾效應（Thatcher Effect）的互動式拍貼機。
+成功大學心理學系錯覺藝術展作品，體驗柴契爾效應（Thatcher Effect）的互動式拍貼機。
 
 
 # Demo
