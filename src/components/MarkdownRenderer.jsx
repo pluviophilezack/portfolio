@@ -124,6 +124,20 @@ export const markdownComponents = {
       <table {...props}>{children}</table>
     </div>
   ),
+  a: ({ href, children, ...props }) => {
+    const cleanProps = { ...props };
+    delete cleanProps.node;
+    const isExternal = href && /^https?:\/\//i.test(href);
+    return (
+      <a
+        href={href}
+        {...cleanProps}
+        {...(isExternal ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
+      >
+        {children}
+      </a>
+    );
+  },
 };
 
 export default markdownComponents;
